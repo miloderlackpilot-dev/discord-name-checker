@@ -33,6 +33,85 @@ def validate_username(name):
     return True, "syntax OK"
 
 
+WORDLIST_DIR = Path("wordlists")
+WORDLIST_DIR.mkdir(exist_ok=True)
+WORD_EXTENSIONS = {".txt", ".dic", ".words"}
+
+
+def find_wordlists():
+    found = set(WORDLIST_DIR.rglob("*"))
+    system_dict = Path("/usr/share/dict/words")
+    if system_dict.is_file():
+        found.add(system_dict)
+    return sorted(p for p in found if p.is_file() and
+                  (p.suffix.lower() in WORD_EXTENSIONS or p.name == "words"))
+
+
+def generate_from_dictionaries():
+    files = find_wordlists()
+    if not files:
+        print("\\n[!] No dictionary files found.")
+        print(f"[i] Put .txt, .dic or .words files in: {WORDLIST_DIR}/")
+        print("[i] Optional Alpine system dictionary: /usr/share/dict/words")
+        return
+    print("\\nDictionary sources:")
+    for index, path in enumerate(files, 1):
+        print(f"  [{index}] {path} ({path.stat().st_size:,} bytes)")
+    selected = ask("Use all files? [Y/n]: ", "y").lower()
+    if selected not in {"y", "yes"}:
+        try:
+            number = int(ask("Select file number: "))
+            files = [files[number - 1]]
+        except (ValueError, IndexError):
+            print("[!] Invalid selection.")
+            return
+
+    candidates = set()
+    words_read = 0
+    for path in files:
+        try:
+            with path.open("r", encoding="utf-8", errors="ignore") as handle:
+                for line in handle:
+                    word = line.strip().lower()
+                    words_read += 1
+                    if validate_username(word)[0]:
+                        candidates.add(word)
+        except OSError as exc:
+            print(f"[!] Could not read {path}: {exc}")
+
+    ordered = sorted(candidates, key=lambda word: (len(word) != 3, len(word), word))
+    if not ordered:
+        print("[!] No valid username candidates found in these dictionaries.")
+        return
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    filename = OUT / f"candidates_dictionary_{stamp}.csv"
+    with filename.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["username", "syntax", "availability"])
+        for word in ordered:
+            writer.writerow([word, "syntax OK", "NOT_CHECKED"])
+    three = sum(len(word) == 3 for word in ordered)
+    print(f"\\n[+] Dictionary lines read: {words_read:,}")
+    print(f"[+] Unique valid candidates: {len(ordered):,}")
+    print(f"[+] Three-character priority candidates: {three:,}")
+    print(f"[+] Saved: {filename}")
+
+
+def tracking_summary(source):
+    result = OUT / f"lookup_{source.stem}.csv"
+    counts = {"AVAILABLE": 0, "TAKEN": 0, "UNKNOWN": 0, "SKIPPED": 0}
+    if result.exists():
+        with result.open(newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                status = row.get("status", "")
+                if status in counts:
+                    counts[status] += 1
+    total = sum(counts.values())
+    print(f"[TRACK] Reviewed: {total:,} | Available: {counts['AVAILABLE']:,} | "
+          f"Taken: {counts['TAKEN']:,} | Unknown: {counts['UNKNOWN']:,} | "
+          f"Skipped: {counts['SKIPPED']:,}")
+
+
 def generate():
     chars = ask("\nCharacters (default: a-z and 0-9): ",
                 "abcdefghijklmnopqrstuvwxyz0123456789").lower()
@@ -118,7 +197,7 @@ def start_lookup():
     if results_file.exists():
         with results_file.open(newline="", encoding="utf-8") as handle:
             for row in csv.DictReader(handle):
-                if row.get("status") in {"AVAILABLE", "TAKEN", "UNKNOWN"}:
+                if row.get("status") in {"AVAILABLE", "TAKEN", "UNKNOWN", "SKIPPED"}:
                     processed.add(row.get("username", ""))
 
     new_file = not results_file.exists()
@@ -131,6 +210,7 @@ def start_lookup():
             print("\n[+] Manual review started.")
             print("[+] Check each name yourself in Discord, then record the result.")
             print("[+] a = available, t = taken, u = unknown, s = skip, q = stop")
+            tracking_summary(source)
             for row in reader:
                 username = row.get("username", "").strip()
                 if not username or username in processed:
@@ -142,15 +222,17 @@ def start_lookup():
                     break
                 statuses = {"a": "AVAILABLE", "t": "TAKEN", "u": "UNKNOWN"}
                 if choice == "s":
-                    continue
-                if choice not in statuses:
+                    status = "SKIPPED"
+                elif choice in statuses:
+                    status = statuses[choice]
+                else:
                     print("[!] Enter a, t, u, s or q.")
                     continue
-                status = statuses[choice]
                 writer.writerow([username, status, time.strftime("%Y-%m-%d %H:%M:%S")])
                 output.flush()
                 processed.add(username)
                 print(f"[+] Saved: {status}")
+                tracking_summary(source)
             else:
                 print("\n[+] Reached end of candidate list.")
     print(f"[+] Results: {results_file}")
@@ -189,10 +271,12 @@ def main():
         if choice == "1":
             generate()
         elif choice == "2":
-            inspect_csv()
+            generate_from_dictionaries()
         elif choice in {"3", "start_lookup"}:
             start_lookup()
         elif choice == "4":
+            inspect_csv()
+        elif choice == "5":
             print(f"\n[+] Output directory: {OUT.resolve()}")
             for item in sorted(OUT.glob("*.csv")):
                 print(f"    {item.name} ({item.stat().st_size:,} bytes)")
