@@ -40,7 +40,8 @@ def ask(prompt, default=""):
 def setup():
     OUT.mkdir(exist_ok=True)
     WORDLIST_DIR.mkdir(exist_ok=True)
-    db = sqlite3.connect(DB_PATH)
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.execute("PRAGMA busy_timeout = 30000")
     db.execute("""CREATE TABLE IF NOT EXISTS checked (
         username TEXT PRIMARY KEY,
         status TEXT NOT NULL,
@@ -516,6 +517,8 @@ if __name__ == "__main__":
         elif args.prepare_wordlist:
             OUT.mkdir(exist_ok=True)
             WORDLIST_DIR.mkdir(exist_ok=True)
+            db = setup()
+            db.close()
             ensure_default_wordlist()
         elif args.worker:
             run_phase_worker(args.worker)
