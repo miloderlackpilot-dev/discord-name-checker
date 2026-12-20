@@ -1,18 +1,8 @@
 # DCC | Discord Candidate Curator
 
-A lightweight, offline Discord username candidate generator for Python 3 on iSH (iPadOS). No third-party dependencies.
+Offline username candidate generator and manual review tracker for Python 3 on iSH. Standard library only.
 
-## iSH setup
-
-```sh
-apk update
-apk add python3 git
-git clone https://github.com/miloderlackpilot-dev/discord-name-checker.git
-cd discord-name-checker
-python3 main.py
-```
-
-If you already cloned the repository, update it first:
+## Update and run on iSH
 
 ```sh
 cd discord-name-checker
@@ -20,33 +10,29 @@ git pull
 python3 main.py
 ```
 
-## Features
+## Candidate sources
 
-- Crimson Eye inspired ASCII startup banner.
-- Custom character sets, such as `abc123`.
-- Configurable candidate length from 2 to 8 characters.
-- Fast local generation using `itertools.product`.
-- Local syntax filtering for documented username character and length rules.
-- CSV export to `output/`.
-- Inspect generated candidate files from the menu.
-- Standard-library only.
+1. **Character combinations:** generate candidates from a custom character set. Lengths 2-8 are supported.
+2. **Dictionary files:** put wordlists in `wordlists/`. DCC reads `.txt`, `.dic`, and `.words` files, plus `/usr/share/dict/words` if present. It can read all discovered files or one selected file.
+3. Dictionary candidates are deduplicated and sorted with three-character names first, then longer candidates.
 
-## Output format
+There is no universal dictionary bundle included. Add dictionaries you are licensed and permitted to use to `wordlists/`.
 
-Each CSV row contains:
+## Lookup and progress tracking
 
-- `username`: generated candidate.
-- `syntax`: whether it passes DCC's local syntax checks.
-- `availability`: always `NOT_CHECKED`.
+Enter `start_lookup` at the DCC prompt. If no candidate list exists, DCC offers to create one from combinations or dictionary files.
 
-## Important
+The review workflow records your manual result in `output/lookup_*.csv`:
+- `a`: available (you verified it manually)
+- `t`: taken (you verified it manually)
+- `u`: unknown
+- `s`: skipped, recorded so it will not appear again
+- `q`: pause. Progress remains saved.
 
-DCC does **not** check whether a username is currently available. Syntax-valid does not mean available, claimable, or guaranteed to be accepted. Discord does not provide a public endpoint for bulk availability checks. DCC sends no requests to Discord and does not use account tokens or private endpoints.
+DCC displays a running count of reviewed, available, taken, unknown, and skipped candidates. It resumes by skipping recorded entries.
 
-DCC filters against the documented character set (a-z, 0-9, underscore and period), 2-32 character length, and consecutive-period restriction. Discord may apply additional policy and anti-abuse restrictions.
+## Important limits
 
-## Run
+DCC does not automatically query Discord or monitor username availability. Discord does not provide a public bulk availability API. Status values are user-entered manual observations, not live or guaranteed results. DCC sends no Discord requests and uses no account tokens or private endpoints.
 
-```sh
-python3 main.py
-```
+Local syntax filtering is a convenience only. Discord may apply additional eligibility and policy rules.
