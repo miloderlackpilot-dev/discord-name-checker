@@ -266,10 +266,11 @@ def inspect_csv():
 def main():
     show_banner()
     while True:
-        print("\n  [1] Generate username candidates")
-        print("  [2] Inspect a CSV file")
-        print("  [3] Start manual lookup")
-        print("  [4] Show output directory")
+        print("\\n  [1] Generate combinations")
+        print("  [2] Generate from dictionaries")
+        print("  [3] Start lookup / resume tracking")
+        print("  [4] Inspect CSV files")
+        print("  [5] Show output directory")
         print("  [0] Exit")
         choice = input("\n  DCC > ").strip().lower()
         if choice == "1":
