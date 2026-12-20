@@ -10,6 +10,7 @@ import json
 import sqlite3
 import time
 import sys
+import shutil
 
 from banner import show_banner
 
@@ -162,30 +163,45 @@ def counts(db):
     return result
 
 
-def render_table(recent, checked, total_hint, started, current, phase, pace='GREEN ZONE'):
+def render_dashboard(recent_by_phase, checked, started, current, active_phase, pace):
+    """Render three compact phase tables side by side in one terminal screen."""
     elapsed = max(time.perf_counter() - started, 0.001)
     rate = checked / elapsed
     c = counts(DB)
-    rows = recent[-10:]
-    lines = [
-        "\033[91m╔══════════════════════════════════════════════════════════════════════╗",
-        "║                       DCC ROBLOX LIVE SCAN                           ║",
-        "╠════════════╦══════════════════════╦═════════════╦════════════════════╣",
-        "║ NUMBER     ║ USERNAME             ║ AVAILABLE   ║ STATUS             ║",
-        "╠════════════╬══════════════════════╬═════════════╬════════════════════╣",
-    ]
-    for number, name, available, status in rows:
-        lines.append(f"║ {number:<10} ║ {name:<20.20} ║ {available:<11} ║ {status:<18} ║")
-    for _ in range(10 - len(rows)):
-        lines.append("║            ║                      ║             ║                    ║")
-    lines.extend([
-        "╚════════════╩══════════════╩═════════════╩════════════════════╝\033[0m",
-        f" PHASE: {phase} | CURRENT: {current}",
-        f" CHECKED THIS RUN: {checked:,} | SPEED: {rate:.2f} names/sec",
-        f" AVAILABLE: {c['AVAILABLE']:,} | TAKEN: {c['TAKEN']:,} | INVALID: {c['INVALID']:,} | ERRORS: {c['ERROR']:,}",
-        " Requests are sequential with a 1-second minimum delay. CTRL+C pauses safely.",
+    terminal_width = shutil.get_terminal_size((120, 30)).columns
+    panel_width = max(20, (terminal_width - 2) // 3)
+    inner_width = panel_width - 2
+    name_width = max(3, inner_width - 14)
+    phase_specs = (
+        ("3-CHAR", "3-CHAR"),
+        ("4-CHAR", "4-CHAR"),
+        ("WORDLIST", "WORDLIST"),
+    )
+    panels = []
+    for label, key in phase_specs:
+        rows = recent_by_phase[key][-8:]
+        lines = ["+" + "-" * inner_width + "+",
+                 "|" + label.center(inner_width) + "|",
+                 "|" + ("NO.   NAME" + " " * max(0, inner_width - 12) + "STATUS")[:inner_width].ljust(inner_width) + "|",
+                 "+" + "-" * inner_width + "+"]
+        for number, name, available, status in rows:
+            short_status = {"AVAILABLE": "FOUND", "TAKEN": "TAKEN",
+                            "INVALID": "INVALID", "ERROR": "ERROR"}.get(status, status[:7])
+            content = f"{number:>5} {name[:name_width]:<{name_width}} {short_status:<7}"
+            lines.append("|" + content[:inner_width].ljust(inner_width) + "|")
+        while len(lines) < 12:
+            lines.append("|" + " " * inner_width + "|")
+        lines.append("+" + "-" * inner_width + "+")
+        panels.append(lines)
+    dashboard = ["".join(panel[i] for panel in panels) for i in range(len(panels[0]))]
+    dashboard.extend([
+        f"ACTIVE PHASE: {active_phase} | CURRENT: {current}",
+        f"CHECKED THIS RUN: {checked:,} | SPEED: {rate:.3f} names/sec | PACE: {pace}",
+        f"AVAILABLE: {c['AVAILABLE']:,} | TAKEN: {c['TAKEN']:,} | INVALID: {c['INVALID']:,} | ERRORS: {c['ERROR']:,}",
+        "Roblox rate limits are respected. HTTP 429 or access blocks stop the scan.",
+        "CTRL+C pauses safely. Progress is saved and can be resumed later.",
     ])
-    sys.stdout.write("\033[2J\033[H" + "\n".join(lines) + "\n")
+    sys.stdout.write("\\033[2J\\033[H" + "\\n".join(dashboard) + "\\n")
     sys.stdout.flush()
 
 
@@ -218,7 +234,7 @@ def run_scan():
         print("  Add .txt, .dic or .words files to wordlists/ for real-word candidates.")
     include_four = ask("Include exhaustive 4-character combinations? [Y/n]: ", "y").lower() not in {"n", "no"}
     print("[i] Press CTRL+C to pause. Existing results remain saved.")
-    recent = []
+    recent_by_phase = {"3-CHAR": [], "4-CHAR": [], "WORDLIST": []}
     checked_this_run = 0
     started = time.perf_counter()
     last_request = 0.0
@@ -235,8 +251,9 @@ def run_scan():
                 continue
             wait = adaptive_delay - (time.monotonic() - last_request)
             while wait > 0:
-                render_table(recent, checked_this_run, None, started, username, phase,
-                             f"GREEN ZONE / NEXT CHECK IN {wait:.1f}s")
+                phase_key = "3-CHAR" if phase == "3-CHAR" else "4-CHAR" if phase == "4-CHAR" else "WORDLIST"
+                render_dashboard(recent_by_phase, checked_this_run, started, username, phase,
+                                 f"GREEN ZONE / NEXT CHECK IN {wait:.1f}s")
                 time.sleep(min(0.25, wait))
                 wait = adaptive_delay - (time.monotonic() - last_request)
 
@@ -273,11 +290,12 @@ def run_scan():
                                  status, code, message[:250], stamp])
             if checked_this_run % 5 == 0 or status == "AVAILABLE":
                 csv_file.flush()
-            recent.append((number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status))
-            if len(recent) > 10:
-                recent.pop(0)
+            phase_key = "3-CHAR" if phase == "3-CHAR" else "4-CHAR" if phase == "4-CHAR" else "WORDLIST"
+            recent_by_phase[phase_key].append((number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status))
+            if len(recent_by_phase[phase_key]) > 8:
+                recent_by_phase[phase_key].pop(0)
             if checked_this_run % 5 == 0 or status == "AVAILABLE":
-                render_table(recent, checked_this_run, None, started, username, phase, f'GREEN ZONE / {adaptive_delay:.2f}s interval')
+                render_dashboard(recent_by_phase, checked_this_run, started, username, phase, f"GREEN ZONE / {adaptive_delay:.2f}s interval")
         else:
             print("\n[+] All configured candidate sources completed.")
     except KeyboardInterrupt:
