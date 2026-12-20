@@ -220,10 +220,14 @@ def run_scan():
     checked_this_run = 0
     started = time.perf_counter()
     last_request = 0.0
+    # Cache completed names once instead of querying SQLite for every candidate.
+    seen = {row[0] for row in DB.execute("SELECT username FROM checked WHERE status != 'ERROR'")}
+    total_number = DB.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
+    csv_file = CSV_PATH.open("a", newline="", encoding="utf-8")
+    csv_writer = csv.writer(csv_file)
     try:
         for username, phase in candidate_stream(include_four):
-            exists = DB.execute("SELECT 1 FROM checked WHERE username=? AND status != 'ERROR'", (username,)).fetchone()
-            if exists:
+            if username in seen:
                 continue
             wait = MIN_DELAY - (time.monotonic() - last_request)
             if wait > 0:
@@ -238,17 +242,30 @@ def run_scan():
                 print("\n[!] Roblox returned an access challenge or blocked this request.")
                 print("[i] DCC will not try to bypass it. Scan stopped.")
                 break
-            record(DB, username, status, code, message)
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            DB.execute("INSERT OR REPLACE INTO checked VALUES (?, ?, ?, ?, ?)",
+                       (username, status, code, message[:250], stamp))
+            DB.commit()
+            seen.add(username)
             checked_this_run += 1
-            number = DB.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
+            total_number += 1
+            number = total_number
+            csv_writer.writerow([number, username,
+                                 "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN",
+                                 status, code, message[:250], stamp])
+            if checked_this_run % 5 == 0 or status == "AVAILABLE":
+                csv_file.flush()
             recent.append((number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status))
             if len(recent) > 10:
                 recent.pop(0)
-            render_table(recent, checked_this_run, None, started, username, phase)
+            if checked_this_run % 5 == 0 or status == "AVAILABLE":
+                render_table(recent, checked_this_run, None, started, username, phase)
         else:
             print("\n[+] All configured candidate sources completed.")
     except KeyboardInterrupt:
         print("\n[!] Paused by user. Progress is saved.")
+    csv_file.flush()
+    csv_file.close()
     print(f"[+] Results CSV: {CSV_PATH}")
     print(f"[+] Database: {DB_PATH}")
     print("[+] Run the scanner again to resume. Previously checked names are skipped.")
