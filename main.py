@@ -50,7 +50,7 @@ def find_wordlists():
 def generate_from_dictionaries():
     files = find_wordlists()
     if not files:
-        print("\\n[!] No dictionary files found.")
+        print("\n[!] No dictionary files found.")
         print(f"[i] Put .txt, .dic or .words files in: {WORDLIST_DIR}/")
         print("[i] Optional Alpine system dictionary: /usr/share/dict/words")
         return
@@ -91,7 +91,7 @@ def generate_from_dictionaries():
         for word in ordered:
             writer.writerow([word, "syntax OK", "NOT_CHECKED"])
     three = sum(len(word) == 3 for word in ordered)
-    print(f"\\n[+] Dictionary lines read: {words_read:,}")
+    print(f"\n[+] Dictionary lines read: {words_read:,}")
     print(f"[+] Unique valid candidates: {len(ordered):,}")
     print(f"[+] Three-character priority candidates: {three:,}")
     print(f"[+] Saved: {filename}")
@@ -117,7 +117,7 @@ def render_live_table(rows, scanned, total, kept, started):
     """Refresh a compact live terminal table. Availability is never guessed."""
     elapsed = max(time.perf_counter() - started, 0.001)
     rate = scanned / elapsed
-    print("\\033[2J\\033[H", end="")
+    print("\033[2J\033[H", end="")
     print("\033[91m╔══════════════════════════════════════════════════════════════╗")
     print("║                         DCC LIVE SCAN                        ║")
     print("╠════════════╦══════════════════════╦══════════════╦════════════╣")
@@ -131,7 +131,15 @@ def render_live_table(rows, scanned, total, kept, started):
 
 
 def generate():
-    chars = ask("\nCharacters (default: a-z and 0-9): ",
+    try:
+        length = int(ask("\nUsername length [3]: ", "3"))
+        if not 2 <= length <= 8:
+            raise ValueError
+    except ValueError:
+        print("[!] Length must be between 2 and 8.")
+        return
+
+    chars = ask("Character set (Enter = a-z and 0-9): ",
                 "abcdefghijklmnopqrstuvwxyz0123456789").lower()
     chars = "".join(dict.fromkeys(chars))
     if not chars:
@@ -141,13 +149,6 @@ def generate():
     if invalid:
         print("[!] Unsupported characters: " + " ".join(repr(c) for c in invalid))
         print("[!] Allowed: a-z, 0-9, underscore and period.")
-        return
-    try:
-        length = int(ask("Username length [3]: ", "3"))
-        if not 2 <= length <= 8:
-            raise ValueError
-    except ValueError:
-        print("[!] Length must be between 2 and 8.")
         return
 
     total = len(chars) ** length
@@ -290,7 +291,7 @@ def inspect_csv():
 def main():
     show_banner()
     while True:
-        print("\\n  [1] Generate combinations")
+        print("\n  [1] Generate combinations")
         print("  [2] Generate from dictionaries")
         print("  [3] Start lookup / resume tracking")
         print("  [4] Inspect CSV files")
