@@ -11,6 +11,8 @@ import sqlite3
 import time
 import sys
 import shutil
+import fcntl
+import argparse
 
 from banner import show_banner
 
@@ -216,6 +218,136 @@ def record(db, username, status, code, message):
             csv.writer(f).writerow([number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status, code, message[:250], stamp])
 
 
+
+STOP_PATH = OUT / "GLOBAL_STOP"
+LOCK_PATH = OUT / "request.lock"
+
+
+def phase_candidates(phase):
+    if phase == "3":
+        for chars in product(ALPHABET, repeat=3):
+            yield "".join(chars)
+    elif phase == "4":
+        for chars in product(ALPHABET, repeat=4):
+            yield "".join(chars)
+    elif phase == "word":
+        for path in discover_wordlists():
+            yield from dictionary_candidates([path])
+
+
+def shared_api_check(username, adaptive_delay):
+    """Serialize API calls across all phase processes and share one stop flag."""
+    OUT.mkdir(exist_ok=True)
+    with LOCK_PATH.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if STOP_PATH.exists():
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            return "GLOBAL_STOP", "", "Another phase paused the scan"
+        lock.seek(0)
+        raw = lock.read().strip()
+        try:
+            last_start = float(raw) if raw else 0.0
+        except ValueError:
+            last_start = 0.0
+        wait = max(MIN_DELAY, adaptive_delay) - (time.time() - last_start)
+        if wait > 0:
+            time.sleep(wait)
+        if STOP_PATH.exists():
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            return "GLOBAL_STOP", "", "Another phase paused the scan"
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(time.time()))
+        lock.flush()
+        result = api_check(username)
+        if result[0] in {"RATE_LIMIT", "BLOCKED"}:
+            STOP_PATH.write_text(
+                f"{result[0]}\\n{result[2]}\\n", encoding="utf-8"
+            )
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        return result
+
+
+def render_worker(phase_name, rows, checked, current, status_line):
+    width = max(34, shutil.get_terminal_size((42, 18)).columns)
+    inner = width - 2
+    lines = ["+" + "-" * inner + "+",
+             "|" + f"DCC / {phase_name}".center(inner) + "|",
+             "|" + "NUMBER  USERNAME                 STATUS".ljust(inner)[:inner] + "|",
+             "+" + "-" * inner + "+"]
+    for number, name, status in rows[-8:]:
+        line = f"{number:>6}  {name[:20]:<20}  {status:<8}"
+        lines.append("|" + line[:inner].ljust(inner) + "|")
+    while len(lines) < 12:
+        lines.append("|" + " " * inner + "|")
+    lines.append("+" + "-" * inner + "+")
+    lines.extend([f"CHECKED THIS RUN: {checked:,}",
+                  f"CURRENT: {current}",
+                  status_line,
+                  "Shared global API pacing is active.",
+                  "CTRL+C pauses this worker."])
+    sys.stdout.write("\\033[2J\\033[H" + "\\n".join(lines) + "\\n")
+    sys.stdout.flush()
+
+
+def run_phase_worker(phase):
+    phase_names = {"3": "3-CHAR", "4": "4-CHAR", "word": "WORDLIST"}
+    phase_name = phase_names[phase]
+    OUT.mkdir(exist_ok=True)
+    db = setup()
+    csv_path = OUT / f"roblox_{phase_name.lower()}_results.csv"
+    if not csv_path.exists():
+        with csv_path.open("w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(["number", "username", "available", "status", "api_code", "message", "checked_at"])
+    seen = {row[0] for row in db.execute("SELECT username FROM checked WHERE status != 'ERROR'")}
+    rows = []
+    checked = 0
+    adaptive_delay = MIN_DELAY
+    stable_streak = 0
+    try:
+        for username in phase_candidates(phase):
+            if username in seen:
+                continue
+            if STOP_PATH.exists():
+                render_worker(phase_name, rows, checked, username, "GLOBAL PAUSE: rate limit or block")
+                break
+            started = time.monotonic()
+            status, code, message = shared_api_check(username, adaptive_delay)
+            response_time = time.monotonic() - started
+            if status == "GLOBAL_STOP":
+                render_worker(phase_name, rows, checked, username, "GLOBAL PAUSE: waiting for manual resume")
+                break
+            if status in {"ERROR", "RATE_LIMIT", "BLOCKED"} or response_time >= SLOW_RESPONSE_SECONDS:
+                adaptive_delay = min(MAX_DELAY, max(adaptive_delay + 0.5, response_time + 0.5))
+                stable_streak = 0
+            else:
+                stable_streak += 1
+                if stable_streak >= 10:
+                    adaptive_delay = max(MIN_DELAY, adaptive_delay - 0.25)
+                    stable_streak = 0
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            db.execute("INSERT OR REPLACE INTO checked VALUES (?, ?, ?, ?, ?)",
+                       (username, status, code, message[:250], stamp))
+            db.commit()
+            seen.add(username)
+            checked += 1
+            total = db.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
+            available = "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN"
+            with csv_path.open("a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerow([total, username, available, status, code, message[:250], stamp])
+            rows.append((total, username, status))
+            if len(rows) > 8:
+                rows.pop(0)
+            render_worker(phase_name, rows, checked, username,
+                          f"PACE: {adaptive_delay:.2f}s | {status}")
+            if status in {"RATE_LIMIT", "BLOCKED"}:
+                break
+    except KeyboardInterrupt:
+        render_worker(phase_name, rows, checked, "paused", "PAUSED BY USER")
+    finally:
+        db.close()
+
+
 def run_scan():
     global DB
     DB = setup()
@@ -344,7 +476,18 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="DCC Roblox Username Scanner")
+    parser.add_argument("--worker", choices=("3", "4", "word"))
+    parser.add_argument("--prepare-wordlist", action="store_true")
+    args = parser.parse_args()
     try:
-        main()
+        if args.prepare_wordlist:
+            OUT.mkdir(exist_ok=True)
+            WORDLIST_DIR.mkdir(exist_ok=True)
+            ensure_default_wordlist()
+        elif args.worker:
+            run_phase_worker(args.worker)
+        else:
+            main()
     except KeyboardInterrupt:
-        print("\n[!] Stopped. Saved progress remains available.")
+        print("\\n[!] Stopped. Saved progress remains available.")
