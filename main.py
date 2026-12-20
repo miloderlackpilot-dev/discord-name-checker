@@ -264,7 +264,7 @@ def shared_api_check(username, adaptive_delay):
         result = api_check(username)
         if result[0] in {"RATE_LIMIT", "BLOCKED"}:
             STOP_PATH.write_text(
-                f"{result[0]}\\n{result[2]}\\n", encoding="utf-8"
+                f"{result[0]}\n{result[2]}\n", encoding="utf-8"
             )
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         return result
@@ -288,7 +288,7 @@ def render_worker(phase_name, rows, checked, current, status_line):
                   status_line,
                   "Shared global API pacing is active.",
                   "CTRL+C pauses this worker."])
-    sys.stdout.write("\\033[2J\\033[H" + "\\n".join(lines) + "\\n")
+    sys.stdout.write("\033[2J\033[H" + "\n".join(lines) + "\n")
     sys.stdout.flush()
 
 
@@ -521,4 +521,4 @@ if __name__ == "__main__":
         else:
             main()
     except KeyboardInterrupt:
-        print("\\n[!] Stopped. Saved progress remains available.")
+        print("\n[!] Stopped. Saved progress remains available.")
