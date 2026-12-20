@@ -1,8 +1,8 @@
-# DCC | Discord Candidate Curator
+# DCC | Roblox Username Scanner
 
-Offline username candidate generator and manual review tracker for Python 3 on iSH. Standard library only.
+A terminal-based Roblox username candidate scanner for Python 3 and iSH. It uses Roblox's publicly documented username validation endpoint, makes requests sequentially, saves every result locally, and resumes without rechecking completed names.
 
-## Update and run on iSH
+## Install / update on iSH
 
 ```sh
 cd discord-name-checker
@@ -10,29 +10,40 @@ git pull
 python3 main.py
 ```
 
-## Candidate sources
+No third-party Python packages are required.
 
-1. **Character combinations:** generate candidates from a custom character set. Lengths 2-8 are supported.
-2. **Dictionary files:** put wordlists in `wordlists/`. DCC reads `.txt`, `.dic`, and `.words` files, plus `/usr/share/dict/words` if present. It can read all discovered files or one selected file.
-3. Dictionary candidates are deduplicated and sorted with three-character names first, then longer candidates.
+## Search order
 
-There is no universal dictionary bundle included. Add dictionaries you are licensed and permitted to use to `wordlists/`.
+DCC always uses the character set:
 
-## Lookup and progress tracking
+`abcdefghijklmnopqrstuvwxyz0123456789`
 
-Enter `start_lookup` at the DCC prompt. If no candidate list exists, DCC offers to create one from combinations or dictionary files.
+1. All 3-character combinations, including mixed letters and digits.
+2. All 4-character combinations if you confirm that phase.
+3. Words and username candidates from every `.txt`, `.dic`, and `.words` file in `wordlists/`.
 
-The review workflow records your manual result in `output/lookup_*.csv`:
-- `a`: available (you verified it manually)
-- `t`: taken (you verified it manually)
-- `u`: unknown
-- `s`: skipped, recorded so it will not appear again
-- `q`: pause. Progress remains saved.
+Roblox username rules still apply. Locally invalid candidates are not sent.
 
-DCC displays a running count of reviewed, available, taken, unknown, and skipped candidates. It resumes by skipping recorded entries.
+## Live availability checks
 
-## Important limits
+DCC queries the documented Roblox endpoint:
 
-DCC does not automatically query Discord or monitor username availability. Discord does not provide a public bulk availability API. Status values are user-entered manual observations, not live or guaranteed results. DCC sends no Discord requests and uses no account tokens or private endpoints.
+`https://auth.roblox.com/v1/usernames/validate`
 
-Local syntax filtering is a convenience only. Discord may apply additional eligibility and policy rules.
+It sends one request at a time with a minimum one-second interval. It does not use account cookies, passwords, API keys, or private endpoints. If Roblox responds with a rate limit or access challenge, DCC stops instead of bypassing it.
+
+The result table distinguishes:
+- `AVAILABLE`: Roblox validation returned code 0.
+- `TAKEN`: Roblox validation returned code 1.
+- `INVALID`: Roblox rejected the username for another validation reason.
+- `ERROR`: network or unexpected HTTP error. Review the message before treating it as a result.
+
+Availability can change at any time. Confirm a candidate in Roblox before relying on it.
+
+## Progress and files
+
+- `output/roblox_results.csv`: append-only results table.
+- `output/roblox_scan.sqlite3`: persistent scan state, used to skip checked names.
+- `wordlists/`: place dictionary files here.
+
+Run DCC again to resume. Press CTRL+C to pause safely.
