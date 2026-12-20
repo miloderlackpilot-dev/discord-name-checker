@@ -345,7 +345,10 @@ def run_phase_worker(phase):
             if status == "GLOBAL_STOP":
                 render_worker(phase_name, rows, checked, username, "GLOBAL PAUSE: waiting for manual resume")
                 break
-            if status in {"ERROR", "RATE_LIMIT", "BLOCKED"} or response_time >= SLOW_RESPONSE_SECONDS:
+            if status in {"RATE_LIMIT", "BLOCKED"}:
+                render_worker(phase_name, rows, checked, username, f"GLOBAL STOP: {status}")
+                break
+            if status == "ERROR" or response_time >= SLOW_RESPONSE_SECONDS:
                 adaptive_delay = min(MAX_DELAY, max(adaptive_delay + 0.5, response_time + 0.5))
                 stable_streak = 0
             else:
@@ -368,8 +371,6 @@ def run_phase_worker(phase):
                 rows.pop(0)
             render_worker(phase_name, rows, checked, username,
                           f"PACE: {adaptive_delay:.2f}s | {status}")
-            if status in {"RATE_LIMIT", "BLOCKED"}:
-                break
     except KeyboardInterrupt:
         render_worker(phase_name, rows, checked, "paused", "PAUSED BY USER")
     finally:
