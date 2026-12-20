@@ -1,32 +1,40 @@
-"""Small ANSI/ASCII Crimson Eye inspired terminal intro. No dependencies."""
+"""DCC terminal identity, inspired by the Crimson Eye project."""
 RED = "\033[91m"
-DARK_RED = "\033[31m"
+DIM = "\033[31m"
+WHITE = "\033[97m"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 
 
 def show_banner():
-    eye = r'''
-             .-""""-.
-          .-'  .--.  '-.
-        .'   .'    '.   '.
-       /    /  .--.      \\
-      ;    |  (    )  |    ;
-      |    |   '--'   |    |
-      ;     \\        /     ;
-       \\     '.____.'     /
-        '.              .'
-          '-.________.-'
-'''
-    logo = r'''
- ____   ____ ____  
-|  _ \\ / ___/ ___| 
-| | | | |   \\___ \\ 
-| |_| | |___ ___) |
-|____/ \\____|____/ 
-'''
-    print(RED + BOLD + eye + RESET)
-    print(DARK_RED + BOLD + logo + RESET)
-    print("  DISCORD COMBINATION CHECKER")
-    print("  " + "-" * 31)
-    print("  Offline candidate generator | iSH ready")
+    eye = [
+        "                 .-=================================-.",
+        "             .-='                                       '=-.",
+        "          .-'             .-----------------.             '-.",
+        "        .'              .'                   '.              '.",
+        "       /              .'        .------.       '.              \\",
+        "      /              /        .'  .--.  '.       \\              \\",
+        "     ;              ;        /   /    \\   \\       ;              ;",
+        "     |              |       |   |  ()  |   |       |              |",
+        "     ;              ;        \\   \\    /   /       ;              ;",
+        "      \\              \\        '.  '--'  .'       /              /",
+        "       \\              '.         '------'       .'              /",
+        "        '.               '.                   .'               .'",
+        "          '-.              '-----------------'              .-'",
+        "             '-=.                                       .-'",
+        "                 '-------------------------------------'",
+    ]
+    wordmark = [
+        "██████╗  ██████╗ ██████╗",
+        "██╔══██╗██╔════╝██╔════╝",
+        "██║  ██║██║     ██║     ",
+        "██║  ██║██║     ██║     ",
+        "██████╔╝╚██████╗╚██████╗",
+        "╚═════╝  ╚═════╝ ╚═════╝",
+    ]
+    print(RED + BOLD + "\\n".join(eye) + RESET)
+    print(DIM + BOLD + "\\n".join(wordmark) + RESET)
+    print(WHITE + BOLD + "  D I S C O R D   C A N D I D A T E   C U R A T O R" + RESET)
+    print("  " + DIM + "─" * 53 + RESET)
+    print("  LOCAL CANDIDATE ENGINE  |  MANUAL REVIEW  |  iSH")
+    print()
