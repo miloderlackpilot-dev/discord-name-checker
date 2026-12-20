@@ -20,6 +20,8 @@ WORDLIST_DIR = Path("wordlists")
 DB_PATH = OUT / "roblox_scan.sqlite3"
 CSV_PATH = OUT / "roblox_results.csv"
 MIN_DELAY = 1.0
+MAX_DELAY = 4.0
+SLOW_RESPONSE_SECONDS = 3.0
 WORD_EXTENSIONS = {".txt", ".dic", ".words"}
 DEFAULT_WORDLIST_URL = "https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt"
 DEFAULT_WORDLIST = WORDLIST_DIR / "english_words.txt"
@@ -160,7 +162,7 @@ def counts(db):
     return result
 
 
-def render_table(recent, checked, total_hint, started, current, phase):
+def render_table(recent, checked, total_hint, started, current, phase, pace='GREEN ZONE'):
     elapsed = max(time.perf_counter() - started, 0.001)
     rate = checked / elapsed
     c = counts(DB)
@@ -220,6 +222,8 @@ def run_scan():
     checked_this_run = 0
     started = time.perf_counter()
     last_request = 0.0
+    adaptive_delay = MIN_DELAY
+    stable_streak = 0
     # Cache completed names once instead of querying SQLite for every candidate.
     seen = {row[0] for row in DB.execute("SELECT username FROM checked WHERE status != 'ERROR'")}
     total_number = DB.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
@@ -229,11 +233,25 @@ def run_scan():
         for username, phase in candidate_stream(include_four):
             if username in seen:
                 continue
-            wait = MIN_DELAY - (time.monotonic() - last_request)
-            if wait > 0:
-                time.sleep(wait)
+            wait = adaptive_delay - (time.monotonic() - last_request)
+            while wait > 0:
+                render_table(recent, checked_this_run, None, started, username, phase,
+                             f"GREEN ZONE / NEXT CHECK IN {wait:.1f}s")
+                time.sleep(min(0.25, wait))
+                wait = adaptive_delay - (time.monotonic() - last_request)
+
+            request_started = time.monotonic()
             status, code, message = api_check(username)
+            response_time = time.monotonic() - request_started
             last_request = time.monotonic()
+            if status in {"ERROR", "RATE_LIMIT", "BLOCKED"} or response_time >= SLOW_RESPONSE_SECONDS:
+                adaptive_delay = min(MAX_DELAY, max(adaptive_delay + 0.5, response_time + 0.5))
+                stable_streak = 0
+            else:
+                stable_streak += 1
+                if stable_streak >= 10 and adaptive_delay > MIN_DELAY:
+                    adaptive_delay = max(MIN_DELAY, adaptive_delay - 0.25)
+                    stable_streak = 0
             if status == "RATE_LIMIT":
                 print(f"\n[!] Roblox rate-limited the scanner. Retry-After: {message or 'not supplied'}.")
                 print("[i] Scan paused safely. Run it later to resume.")
@@ -259,7 +277,7 @@ def run_scan():
             if len(recent) > 10:
                 recent.pop(0)
             if checked_this_run % 5 == 0 or status == "AVAILABLE":
-                render_table(recent, checked_this_run, None, started, username, phase)
+                render_table(recent, checked_this_run, None, started, username, phase, f'GREEN ZONE / {adaptive_delay:.2f}s interval')
         else:
             print("\n[+] All configured candidate sources completed.")
     except KeyboardInterrupt:
