@@ -183,11 +183,15 @@ def start_lookup():
     source_files = list(OUT.glob("candidates_*.csv"))
     if not source_files:
         print("\\n[!] No candidate list exists yet.")
-        create = ask("[?] Generate a candidate list now? [Y/n]: ", "y").lower()
+        create = ask("[?] Create candidates now? [Y/n]: ", "y").lower()
         if create not in {"y", "yes"}:
-            print("[*] Lookup cancelled. Generate candidates with option 1.")
+            print("[*] Lookup cancelled. Generate candidates with option 1 or 2.")
             return
-        generate()
+        method = ask("[1] Character combinations  [2] Dictionary files: ", "2")
+        if method == "1":
+            generate()
+        else:
+            generate_from_dictionaries()
     source = choose_candidate_file()
     if source is None:
         print("[!] No usable candidate file selected.")
