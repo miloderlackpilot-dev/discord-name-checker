@@ -112,6 +112,24 @@ def tracking_summary(source):
           f"Skipped: {counts['SKIPPED']:,}")
 
 
+
+def render_live_table(rows, scanned, total, kept, started):
+    """Refresh a compact live terminal table. Availability is never guessed."""
+    elapsed = max(time.perf_counter() - started, 0.001)
+    rate = scanned / elapsed
+    print("\\033[2J\\033[H", end="")
+    print("\033[91m╔══════════════════════════════════════════════════════════════╗")
+    print("║                         DCC LIVE SCAN                        ║")
+    print("╠════════════╦══════════════════════╦══════════════╦════════════╣")
+    print("║ NUMBER     ║ NAME                 ║ AVAILABLE    ║ STATUS     ║")
+    print("╠════════════╬══════════════════════╬══════════════╬════════════╣")
+    for number, name in rows[-10:]:
+        print(f"║ {number:<10} ║ {name:<20} ║ {'UNKNOWN':<12} ║ {'GENERATED':<10} ║")
+    print("╚════════════╩══════════════════════╩══════════════╩════════════╝\033[0m")
+    print(f" SCANNED: {scanned:,}/{total:,} | VALID: {kept:,} | SPEED: {rate:,.0f}/s")
+    print(" AVAILABLE: NOT VERIFIED. DCC performs local syntax checks only.")
+
+
 def generate():
     chars = ask("\nCharacters (default: a-z and 0-9): ",
                 "abcdefghijklmnopqrstuvwxyz0123456789").lower()
@@ -133,6 +151,10 @@ def generate():
         return
 
     total = len(chars) ** length
+    if total > 2_000_000:
+        print(f"\\n[!] Refusing {total:,} combinations. This is too large for an iSH terminal scan.")
+        print("[i] Use length 3 or 4, or import a wordlist for longer names.")
+        return
     print(f"\n[+] Character set: {chars}")
     print(f"[+] Raw combinations: {total:,}")
     print("[+] Filtering syntax-invalid candidates locally.")
@@ -140,6 +162,7 @@ def generate():
     filename = OUT / f"candidates_{length}char_{stamp}.csv"
     start = time.perf_counter()
     generated = kept = 0
+    live_rows = []
     with filename.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["username", "syntax", "availability"])
