@@ -173,12 +173,13 @@ def generate():
             if valid:
                 writer.writerow([candidate, reason, "NOT_CHECKED"])
                 kept += 1
-            if generated % 100_000 == 0:
-                print(f"[*] Scanned {generated:,}/{total:,}, kept {kept:,}",
-                      end="\r", flush=True)
+                live_rows.append((kept, candidate))
+            if generated % 250 == 0:
+                render_live_table(live_rows, generated, total, kept, start)
     elapsed = time.perf_counter() - start
     speed = generated / elapsed if elapsed else generated
-    print(f"\n[+] Finished: {generated:,} combinations, {kept:,} valid.")
+    render_live_table(live_rows, generated, total, kept, start)
+    print(f"\\n[+] Finished: {generated:,} combinations, {kept:,} valid.")
     print(f"[+] Local processing speed: {speed:,.0f}/s")
     print(f"[+] Saved: {filename}")
     print("[!] No Discord requests were sent.")
