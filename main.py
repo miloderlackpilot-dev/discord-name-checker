@@ -13,6 +13,8 @@ import sys
 import shutil
 import fcntl
 import argparse
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 
 from banner import show_banner
 
@@ -290,6 +292,32 @@ def render_worker(phase_name, rows, checked, current, status_line):
     sys.stdout.flush()
 
 
+def wait_resume_after_limit():
+    if not STOP_PATH.exists():
+        return
+    parts = STOP_PATH.read_text(encoding="utf-8", errors="ignore").splitlines()
+    reason = parts[0].strip() if parts else "RATE_LIMIT"
+    retry_after = parts[1].strip() if len(parts) > 1 else ""
+    if reason == "BLOCKED":
+        raise SystemExit("[DCC] Roblox blocked or challenged requests. Resolve this manually before restarting.")
+    delay = 300.0
+    if retry_after:
+        try:
+            delay = max(0.0, float(retry_after))
+        except ValueError:
+            try:
+                retry_time = parsedate_to_datetime(retry_after)
+                if retry_time.tzinfo is None:
+                    retry_time = retry_time.replace(tzinfo=timezone.utc)
+                delay = max(0.0, (retry_time - datetime.now(timezone.utc)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                delay = 300.0
+    if delay > 0:
+        print(f"[DCC] Roblox requested a pause. Waiting {delay:.0f} seconds before resuming.")
+        time.sleep(delay)
+    STOP_PATH.unlink(missing_ok=True)
+
+
 def run_phase_worker(phase):
     phase_names = {"3": "3-CHAR", "4": "4-CHAR", "word": "WORDLIST"}
     phase_name = phase_names[phase]
@@ -479,9 +507,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="DCC Roblox Username Scanner")
     parser.add_argument("--worker", choices=("3", "4", "word"))
     parser.add_argument("--prepare-wordlist", action="store_true")
+    parser.add_argument("--wait-resume", action="store_true")
     args = parser.parse_args()
     try:
-        if args.prepare_wordlist:
+        if args.wait_resume:
+            wait_resume_after_limit()
+        elif args.prepare_wordlist:
             OUT.mkdir(exist_ok=True)
             WORDLIST_DIR.mkdir(exist_ok=True)
             ensure_default_wordlist()
