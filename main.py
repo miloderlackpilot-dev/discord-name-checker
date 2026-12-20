@@ -101,8 +101,17 @@ def choose_candidate_file():
 
 def start_lookup():
     """Manually review candidates and persist each user-confirmed result."""
+    source_files = list(OUT.glob("candidates_*.csv"))
+    if not source_files:
+        print("\\n[!] No candidate list exists yet.")
+        create = ask("[?] Generate a candidate list now? [Y/n]: ", "y").lower()
+        if create not in {"y", "yes"}:
+            print("[*] Lookup cancelled. Generate candidates with option 1.")
+            return
+        generate()
     source = choose_candidate_file()
     if source is None:
+        print("[!] No usable candidate file selected.")
         return
     results_file = OUT / f"lookup_{source.stem}.csv"
     processed = set()
