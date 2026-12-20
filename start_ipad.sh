@@ -11,8 +11,8 @@ if tmux has-session -t DCC 2>/dev/null; then
 fi
 
 mkdir -p output wordlists
+python3 main.py --wait-resume
 python3 main.py --prepare-wordlist
-rm -f output/GLOBAL_STOP
 
 tmux new-session -d -s DCC -c "$PWD" "python3 main.py --worker 3"
 tmux split-window -h -t DCC:0 -c "$PWD" "python3 main.py --worker 4"
