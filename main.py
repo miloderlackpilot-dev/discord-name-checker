@@ -201,7 +201,7 @@ def render_dashboard(recent_by_phase, checked, started, current, active_phase, p
         "Roblox rate limits are respected. HTTP 429 or access blocks stop the scan.",
         "CTRL+C pauses safely. Progress is saved and can be resumed later.",
     ])
-    sys.stdout.write("\\033[2J\\033[H" + "\\n".join(dashboard) + "\\n")
+    sys.stdout.write("\033[2J\033[H" + "\n".join(dashboard) + "\n")
     sys.stdout.flush()
 
 
