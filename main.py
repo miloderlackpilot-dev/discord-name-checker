@@ -9,6 +9,7 @@ import csv
 import json
 import sqlite3
 import time
+import sys
 
 from banner import show_banner
 
@@ -20,6 +21,8 @@ DB_PATH = OUT / "roblox_scan.sqlite3"
 CSV_PATH = OUT / "roblox_results.csv"
 MIN_DELAY = 1.0
 WORD_EXTENSIONS = {".txt", ".dic", ".words"}
+DEFAULT_WORDLIST_URL = "https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt"
+DEFAULT_WORDLIST = WORDLIST_DIR / "english_words.txt"
 
 
 def ask(prompt, default=""):
@@ -43,6 +46,33 @@ def setup():
         with CSV_PATH.open("w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow(["number", "username", "available", "status", "api_code", "message", "checked_at"])
     return db
+
+
+def ensure_default_wordlist():
+    if DEFAULT_WORDLIST.exists() and DEFAULT_WORDLIST.stat().st_size > 100_000:
+        return True
+    WORDLIST_DIR.mkdir(parents=True, exist_ok=True)
+    print("[i] Downloading starter dictionary on first launch...", flush=True)
+    request = Request(DEFAULT_WORDLIST_URL, headers={"User-Agent": "DCC-Roblox-Username-Scanner/1.0"})
+    try:
+        with urlopen(request, timeout=30) as response:
+            data = response.read(12_000_001)
+        if len(data) > 12_000_000:
+            print("[!] Dictionary is too large. Skipping word phase.")
+            return False
+        text = data.decode("utf-8", errors="ignore")
+        unique = list(dict.fromkeys(line.strip().lower() for line in text.splitlines()
+                                    if valid_local(line.strip().lower())))
+        if not unique:
+            print("[!] No usable words received.")
+            return False
+        DEFAULT_WORDLIST.write_text("\n".join(unique) + "\n", encoding="utf-8")
+        print(f"[+] Loaded {len(unique):,} words automatically.")
+        return True
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        print(f"[!] Dictionary download failed: {exc}")
+        print("[i] Combination scan can still run.")
+        return False
 
 
 def discover_wordlists():
@@ -133,20 +163,28 @@ def counts(db):
 def render_table(recent, checked, total_hint, started, current, phase):
     elapsed = max(time.perf_counter() - started, 0.001)
     rate = checked / elapsed
-    print("\033[2J\033[H", end="")
-    print("\033[91m╔══════════════════════════════════════════════════════════════════════╗")
-    print("║                       DCC ROBLOX LIVE SCAN                           ║")
-    print("╠════════════╦══════════════════════╦═════════════╦════════════════════╣")
-    print("║ NUMBER     ║ USERNAME             ║ AVAILABLE   ║ STATUS             ║")
-    print("╠════════════╬══════════════════════╬═════════════╬════════════════════╣")
-    for number, name, available, status in recent[-10:]:
-        print(f"║ {number:<10} ║ {name:<20.20} ║ {available:<11} ║ {status:<18} ║")
-    print("╚════════════╩══════════════════════╩═════════════╩════════════════════╝\033[0m")
     c = counts(DB)
-    print(f" PHASE: {phase} | CURRENT: {current}")
-    print(f" CHECKED THIS RUN: {checked:,} | SPEED: {rate:.2f} names/sec")
-    print(f" AVAILABLE: {c['AVAILABLE']:,} | TAKEN: {c['TAKEN']:,} | INVALID: {c['INVALID']:,} | ERRORS: {c['ERROR']:,}")
-    print(" Requests are sequential with a 1-second minimum delay. Stop on rate limits.")
+    rows = recent[-10:]
+    lines = [
+        "\033[91m╔══════════════════════════════════════════════════════════════════════╗",
+        "║                       DCC ROBLOX LIVE SCAN                           ║",
+        "╠════════════╦══════════════════════╦═════════════╦════════════════════╣",
+        "║ NUMBER     ║ USERNAME             ║ AVAILABLE   ║ STATUS             ║",
+        "╠════════════╬══════════════════════╬═════════════╬════════════════════╣",
+    ]
+    for number, name, available, status in rows:
+        lines.append(f"║ {number:<10} ║ {name:<20.20} ║ {available:<11} ║ {status:<18} ║")
+    for _ in range(10 - len(rows)):
+        lines.append("║            ║                      ║             ║                    ║")
+    lines.extend([
+        "╚════════════╩══════════════╩═════════════╩════════════════════╝\033[0m",
+        f" PHASE: {phase} | CURRENT: {current}",
+        f" CHECKED THIS RUN: {checked:,} | SPEED: {rate:.2f} names/sec",
+        f" AVAILABLE: {c['AVAILABLE']:,} | TAKEN: {c['TAKEN']:,} | INVALID: {c['INVALID']:,} | ERRORS: {c['ERROR']:,}",
+        " Requests are sequential with a 1-second minimum delay. CTRL+C pauses safely.",
+    ])
+    sys.stdout.write("\033[2J\033[H" + "\n".join(lines) + "\n")
+    sys.stdout.flush()
 
 
 def record(db, username, status, code, message):
@@ -163,6 +201,7 @@ def record(db, username, status, code, message):
 def run_scan():
     global DB
     DB = setup()
+    ensure_default_wordlist()
     files = discover_wordlists()
     print("\nDCC uses Roblox's public username validation endpoint.")
     print("Search order: all 3-character mixes, all 4-character mixes, then wordlists.")
@@ -205,8 +244,7 @@ def run_scan():
             recent.append((number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status))
             if len(recent) > 10:
                 recent.pop(0)
-            if checked_this_run % 5 == 0 or status == "AVAILABLE":
-                render_table(recent, checked_this_run, None, started, username, phase)
+            render_table(recent, checked_this_run, None, started, username, phase)
         else:
             print("\n[+] All configured candidate sources completed.")
     except KeyboardInterrupt:
