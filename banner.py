@@ -4,26 +4,29 @@ DARK_RED = "\033[31m"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 
+
 def show_banner():
-    print(RED + BOLD + r"""
+    eye = r'''
              .-""""-.
           .-'  .--.  '-.
         .'   .'    '.   '.
-       /    /  .--.      \
+       /    /  .--.      \\
       ;    |  (    )  |    ;
       |    |   '--'   |    |
-      ;     \        /     ;
-       \     '.____.'     /
+      ;     \\        /     ;
+       \\     '.____.'     /
         '.              .'
           '-.________.-'
-""" + RESET)
-    print(DARK_RED + BOLD + r"""
+'''
+    logo = r'''
  ____   ____ ____  
-|  _ \ / ___/ ___| 
-| | | | |   \___ \ 
+|  _ \\ / ___/ ___| 
+| | | | |   \\___ \\ 
 | |_| | |___ ___) |
-|____/ \____|____/ 
-""" + RESET)
+|____/ \\____|____/ 
+'''
+    print(RED + BOLD + eye + RESET)
+    print(DARK_RED + BOLD + logo + RESET)
     print("  DISCORD COMBINATION CHECKER")
     print("  " + "-" * 31)
     print("  Offline candidate generator | iSH ready")
