@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""DCC: Discord Candidate Curator. Local generation and manual review."""
+"""DCC Roblox Username Scanner. Sequential, rate-limited, resumable."""
 from itertools import product
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 import csv
-import re
+import json
+import sqlite3
 import time
 
 from banner import show_banner
 
+ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+API = "https://auth.roblox.com/v1/usernames/validate"
 OUT = Path("output")
-OUT.mkdir(exist_ok=True)
-ALLOWED = set("abcdefghijklmnopqrstuvwxyz0123456789_.")
-USERNAME_RE = re.compile(r"^[a-z0-9_.]{2,32}$")
+WORDLIST_DIR = Path("wordlists")
+DB_PATH = OUT / "roblox_scan.sqlite3"
+CSV_PATH = OUT / "roblox_results.csv"
+MIN_DELAY = 1.0
+WORD_EXTENSIONS = {".txt", ".dic", ".words"}
 
 
 def ask(prompt, default=""):
@@ -19,306 +27,233 @@ def ask(prompt, default=""):
     return value or default
 
 
-def validate_username(name):
-    """Check local syntax only, never account availability."""
-    name = name.lower()
-    if not 2 <= len(name) <= 32:
-        return False, "length must be 2-32"
-    if not USERNAME_RE.fullmatch(name):
-        return False, "unsupported character"
-    if ".." in name:
-        return False, "consecutive periods"
-    if name in {"everyone", "here"} or "discord" in name:
-        return False, "reserved/disallowed term"
-    return True, "syntax OK"
+def setup():
+    OUT.mkdir(exist_ok=True)
+    WORDLIST_DIR.mkdir(exist_ok=True)
+    db = sqlite3.connect(DB_PATH)
+    db.execute("""CREATE TABLE IF NOT EXISTS checked (
+        username TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        code TEXT,
+        message TEXT,
+        checked_at TEXT NOT NULL
+    )""")
+    db.commit()
+    if not CSV_PATH.exists():
+        with CSV_PATH.open("w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(["number", "username", "available", "status", "api_code", "message", "checked_at"])
+    return db
 
 
-WORDLIST_DIR = Path("wordlists")
-WORDLIST_DIR.mkdir(exist_ok=True)
-WORD_EXTENSIONS = {".txt", ".dic", ".words"}
+def discover_wordlists():
+    return sorted(p for p in WORDLIST_DIR.rglob("*")
+                  if p.is_file() and p.suffix.lower() in WORD_EXTENSIONS)
 
 
-def find_wordlists():
-    found = set(WORDLIST_DIR.rglob("*"))
-    system_dict = Path("/usr/share/dict/words")
-    if system_dict.is_file():
-        found.add(system_dict)
-    return sorted(p for p in found if p.is_file() and
-                  (p.suffix.lower() in WORD_EXTENSIONS or p.name == "words"))
+def valid_local(name):
+    if not 3 <= len(name) <= 20:
+        return False
+    if not all(c in ALPHABET + "_" for c in name):
+        return False
+    if name.startswith("_") or name.endswith("_") or "__" in name:
+        return False
+    return True
 
 
-def generate_from_dictionaries():
-    files = find_wordlists()
-    if not files:
-        print("\n[!] No dictionary files found.")
-        print(f"[i] Put .txt, .dic or .words files in: {WORDLIST_DIR}/")
-        print("[i] Optional Alpine system dictionary: /usr/share/dict/words")
-        return
-    print("\\nDictionary sources:")
-    for index, path in enumerate(files, 1):
-        print(f"  [{index}] {path} ({path.stat().st_size:,} bytes)")
-    selected = ask("Use all files? [Y/n]: ", "y").lower()
-    if selected not in {"y", "yes"}:
-        try:
-            number = int(ask("Select file number: "))
-            files = [files[number - 1]]
-        except (ValueError, IndexError):
-            print("[!] Invalid selection.")
-            return
-
-    candidates = set()
-    words_read = 0
+def dictionary_candidates(files):
     for path in files:
         try:
             with path.open("r", encoding="utf-8", errors="ignore") as handle:
                 for line in handle:
                     word = line.strip().lower()
-                    words_read += 1
-                    if validate_username(word)[0]:
-                        candidates.add(word)
+                    if valid_local(word):
+                        yield word
         except OSError as exc:
-            print(f"[!] Could not read {path}: {exc}")
-
-    ordered = sorted(candidates, key=lambda word: (len(word) != 3, len(word), word))
-    if not ordered:
-        print("[!] No valid username candidates found in these dictionaries.")
-        return
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    filename = OUT / f"candidates_dictionary_{stamp}.csv"
-    with filename.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["username", "syntax", "availability"])
-        for word in ordered:
-            writer.writerow([word, "syntax OK", "NOT_CHECKED"])
-    three = sum(len(word) == 3 for word in ordered)
-    print(f"\n[+] Dictionary lines read: {words_read:,}")
-    print(f"[+] Unique valid candidates: {len(ordered):,}")
-    print(f"[+] Three-character priority candidates: {three:,}")
-    print(f"[+] Saved: {filename}")
+            print(f"[!] Cannot read {path}: {exc}")
 
 
-def tracking_summary(source):
-    result = OUT / f"lookup_{source.stem}.csv"
-    counts = {"AVAILABLE": 0, "TAKEN": 0, "UNKNOWN": 0, "SKIPPED": 0}
-    if result.exists():
-        with result.open(newline="", encoding="utf-8") as handle:
-            for row in csv.DictReader(handle):
-                status = row.get("status", "")
-                if status in counts:
-                    counts[status] += 1
-    total = sum(counts.values())
-    print(f"[TRACK] Reviewed: {total:,} | Available: {counts['AVAILABLE']:,} | "
-          f"Taken: {counts['TAKEN']:,} | Unknown: {counts['UNKNOWN']:,} | "
-          f"Skipped: {counts['SKIPPED']:,}")
+def candidate_stream(include_four=True):
+    # Short mixed names first, then four-character combinations, then real words.
+    for length in (3, 4) if include_four else (3,):
+        for chars in product(ALPHABET, repeat=length):
+            yield "".join(chars), f"{length}-CHAR"
+    for path in discover_wordlists():
+        for word in dictionary_candidates([path]):
+            yield word, f"WORD:{path.name}"
 
 
+def api_check(username):
+    params = urlencode({
+        "request.username": username,
+        "request.birthday": "2000-01-01",
+        "request.context": "Signup",
+    })
+    request = Request(
+        API + "?" + params,
+        headers={
+            "User-Agent": "DCC-Roblox-Username-Research/1.0",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            return classify_response(payload), str(payload.get("code", "")), str(payload.get("message", ""))
+    except HTTPError as exc:
+        if exc.code == 429:
+            retry_after = exc.headers.get("Retry-After", "")
+            return "RATE_LIMIT", "429", retry_after
+        if exc.code in (403, 401):
+            return "BLOCKED", str(exc.code), "Roblox rejected or challenged the request"
+        return "ERROR", str(exc.code), str(exc.reason)
+    except (URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        return "ERROR", "NETWORK", str(exc)
 
-def render_live_table(rows, scanned, total, kept, started):
-    """Refresh a compact live terminal table. Availability is never guessed."""
+
+def classify_response(payload):
+    code = payload.get("code")
+    message = str(payload.get("message", ""))
+    # Roblox signup validation commonly returns code 0 for an available name,
+    # code 1 when the name is already in use. Other codes mean invalid/rejected.
+    if code == 0:
+        return "AVAILABLE"
+    if code == 1:
+        return "TAKEN"
+    return "INVALID"
+
+
+def counts(db):
+    rows = db.execute("SELECT status, COUNT(*) FROM checked GROUP BY status").fetchall()
+    result = {k: 0 for k in ("AVAILABLE", "TAKEN", "INVALID", "ERROR")}
+    result.update(dict(rows))
+    return result
+
+
+def render_table(recent, checked, total_hint, started, current, phase):
     elapsed = max(time.perf_counter() - started, 0.001)
-    rate = scanned / elapsed
+    rate = checked / elapsed
     print("\033[2J\033[H", end="")
-    print("\033[91m╔══════════════════════════════════════════════════════════════╗")
-    print("║                         DCC LIVE SCAN                        ║")
-    print("╠════════════╦══════════════════════╦══════════════╦════════════╣")
-    print("║ NUMBER     ║ NAME                 ║ AVAILABLE    ║ STATUS     ║")
-    print("╠════════════╬══════════════════════╬══════════════╬════════════╣")
-    for number, name in rows[-10:]:
-        print(f"║ {number:<10} ║ {name:<20} ║ {'UNKNOWN':<12} ║ {'GENERATED':<10} ║")
-    print("╚════════════╩══════════════════════╩══════════════╩════════════╝\033[0m")
-    print(f" SCANNED: {scanned:,}/{total:,} | VALID: {kept:,} | SPEED: {rate:,.0f}/s")
-    print(" AVAILABLE: NOT VERIFIED. DCC performs local syntax checks only.")
+    print("\033[91m╔══════════════════════════════════════════════════════════════════════╗")
+    print("║                       DCC ROBLOX LIVE SCAN                           ║")
+    print("╠════════════╦══════════════════════╦═════════════╦════════════════════╣")
+    print("║ NUMBER     ║ USERNAME             ║ AVAILABLE   ║ STATUS             ║")
+    print("╠════════════╬══════════════════════╬═════════════╬════════════════════╣")
+    for number, name, available, status in recent[-10:]:
+        print(f"║ {number:<10} ║ {name:<20.20} ║ {available:<11} ║ {status:<18} ║")
+    print("╚════════════╩══════════════════════╩═════════════╩════════════════════╝\033[0m")
+    c = counts(DB)
+    print(f" PHASE: {phase} | CURRENT: {current}")
+    print(f" CHECKED THIS RUN: {checked:,} | SPEED: {rate:.2f} names/sec")
+    print(f" AVAILABLE: {c['AVAILABLE']:,} | TAKEN: {c['TAKEN']:,} | INVALID: {c['INVALID']:,} | ERRORS: {c['ERROR']:,}")
+    print(" Requests are sequential with a 1-second minimum delay. Stop on rate limits.")
 
 
-def generate():
+def record(db, username, status, code, message):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("INSERT OR IGNORE INTO checked VALUES (?, ?, ?, ?, ?)",
+               (username, status, code, message[:250], stamp))
+    db.commit()
+    if status in {"AVAILABLE", "TAKEN", "INVALID", "ERROR"}:
+        number = db.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
+        with CSV_PATH.open("a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow([number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status, code, message[:250], stamp])
+
+
+def run_scan():
+    global DB
+    DB = setup()
+    files = discover_wordlists()
+    print("\nDCC uses Roblox's public username validation endpoint.")
+    print("Search order: all 3-character mixes, all 4-character mixes, then wordlists.")
+    print("The 4-character phase alone contains 1,679,616 candidates.")
+    print("At one request per second, a complete run can take many days.")
+    print("Progress is saved locally and resumes after restart.")
+    print(f"Wordlists discovered: {len(files)}")
+    if files:
+        for path in files:
+            print(f"  - {path}")
+    else:
+        print("  Add .txt, .dic or .words files to wordlists/ for real-word candidates.")
+    include_four = ask("Include exhaustive 4-character combinations? [Y/n]: ", "y").lower() not in {"n", "no"}
+    print("[i] Press CTRL+C to pause. Existing results remain saved.")
+    recent = []
+    checked_this_run = 0
+    started = time.perf_counter()
+    last_request = 0.0
     try:
-        length = int(ask("\nUsername length [3]: ", "3"))
-        if not 2 <= length <= 8:
-            raise ValueError
-    except ValueError:
-        print("[!] Length must be between 2 and 8.")
-        return
-
-    chars = ask("Character set (Enter = a-z and 0-9): ",
-                "abcdefghijklmnopqrstuvwxyz0123456789").lower()
-    chars = "".join(dict.fromkeys(chars))
-    if not chars:
-        print("[!] Character set cannot be empty.")
-        return
-    invalid = sorted(set(chars) - ALLOWED)
-    if invalid:
-        print("[!] Unsupported characters: " + " ".join(repr(c) for c in invalid))
-        print("[!] Allowed: a-z, 0-9, underscore and period.")
-        return
-
-    total = len(chars) ** length
-    if total > 2_000_000:
-        print(f"\\n[!] Refusing {total:,} combinations. This is too large for an iSH terminal scan.")
-        print("[i] Use length 3 or 4, or import a wordlist for longer names.")
-        return
-    print(f"\n[+] Character set: {chars}")
-    print(f"[+] Raw combinations: {total:,}")
-    print("[+] Filtering syntax-invalid candidates locally.")
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    filename = OUT / f"candidates_{length}char_{stamp}.csv"
-    start = time.perf_counter()
-    generated = kept = 0
-    live_rows = []
-    with filename.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["username", "syntax", "availability"])
-        for combo in product(chars, repeat=length):
-            generated += 1
-            candidate = "".join(combo)
-            valid, reason = validate_username(candidate)
-            if valid:
-                writer.writerow([candidate, reason, "NOT_CHECKED"])
-                kept += 1
-                live_rows.append((kept, candidate))
-            if generated % 250 == 0:
-                render_live_table(live_rows, generated, total, kept, start)
-    elapsed = time.perf_counter() - start
-    speed = generated / elapsed if elapsed else generated
-    render_live_table(live_rows, generated, total, kept, start)
-    print(f"\\n[+] Finished: {generated:,} combinations, {kept:,} valid.")
-    print(f"[+] Local processing speed: {speed:,.0f}/s")
-    print(f"[+] Saved: {filename}")
-    print("[!] No Discord requests were sent.")
-
-
-def choose_candidate_file():
-    files = sorted(OUT.glob("candidates_*.csv"),
-                   key=lambda p: p.stat().st_mtime, reverse=True)
-    if not files:
-        print("[!] No candidate CSV found. Generate a list first.")
-        return None
-    print("\nCandidate files:")
-    for index, path in enumerate(files, 1):
-        print(f"  [{index}] {path.name} ({path.stat().st_size:,} bytes)")
-    try:
-        choice = int(ask("Select file [1]: ", "1"))
-        return files[choice - 1]
-    except (ValueError, IndexError):
-        print("[!] Invalid selection.")
-        return None
-
-
-def start_lookup():
-    """Manually review candidates and persist each user-confirmed result."""
-    source_files = list(OUT.glob("candidates_*.csv"))
-    if not source_files:
-        print("\\n[!] No candidate list exists yet.")
-        create = ask("[?] Create candidates now? [Y/n]: ", "y").lower()
-        if create not in {"y", "yes"}:
-            print("[*] Lookup cancelled. Generate candidates with option 1 or 2.")
-            return
-        method = ask("[1] Character combinations  [2] Dictionary files: ", "2")
-        if method == "1":
-            generate()
+        for username, phase in candidate_stream(include_four):
+            exists = DB.execute("SELECT 1 FROM checked WHERE username=?", (username,)).fetchone()
+            if exists:
+                continue
+            wait = MIN_DELAY - (time.monotonic() - last_request)
+            if wait > 0:
+                time.sleep(wait)
+            status, code, message = api_check(username)
+            last_request = time.monotonic()
+            if status == "RATE_LIMIT":
+                print(f"\n[!] Roblox rate-limited the scanner. Retry-After: {message or 'not supplied'}.")
+                print("[i] Scan paused safely. Run it later to resume.")
+                break
+            if status == "BLOCKED":
+                print("\n[!] Roblox returned an access challenge or blocked this request.")
+                print("[i] DCC will not try to bypass it. Scan stopped.")
+                break
+            record(DB, username, status, code, message)
+            checked_this_run += 1
+            number = DB.execute("SELECT COUNT(*) FROM checked").fetchone()[0]
+            recent.append((number, username, "YES" if status == "AVAILABLE" else "NO" if status == "TAKEN" else "UNKNOWN", status))
+            if len(recent) > 10:
+                recent.pop(0)
+            if checked_this_run % 5 == 0 or status == "AVAILABLE":
+                render_table(recent, checked_this_run, None, started, username, phase)
         else:
-            generate_from_dictionaries()
-    source = choose_candidate_file()
-    if source is None:
-        print("[!] No usable candidate file selected.")
-        return
-    results_file = OUT / f"lookup_{source.stem}.csv"
-    processed = set()
-    if results_file.exists():
-        with results_file.open(newline="", encoding="utf-8") as handle:
-            for row in csv.DictReader(handle):
-                if row.get("status") in {"AVAILABLE", "TAKEN", "UNKNOWN", "SKIPPED"}:
-                    processed.add(row.get("username", ""))
-
-    new_file = not results_file.exists()
-    with results_file.open("a", newline="", encoding="utf-8") as output:
-        writer = csv.writer(output)
-        if new_file:
-            writer.writerow(["username", "status", "reviewed_at"])
-        with source.open(newline="", encoding="utf-8") as candidates:
-            reader = csv.DictReader(candidates)
-            print("\n[+] Manual review started.")
-            print("[+] Check each name yourself in Discord, then record the result.")
-            print("[+] a = available, t = taken, u = unknown, s = skip, q = stop")
-            tracking_summary(source)
-            for row in reader:
-                username = row.get("username", "").strip()
-                if not username or username in processed:
-                    continue
-                print(f"\nUsername: {username}")
-                choice = input("[a/t/u/s/q] > ").strip().lower()
-                if choice == "q":
-                    print("[+] Session paused. Your progress is saved.")
-                    break
-                statuses = {"a": "AVAILABLE", "t": "TAKEN", "u": "UNKNOWN"}
-                if choice == "s":
-                    status = "SKIPPED"
-                elif choice in statuses:
-                    status = statuses[choice]
-                else:
-                    print("[!] Enter a, t, u, s or q.")
-                    continue
-                writer.writerow([username, status, time.strftime("%Y-%m-%d %H:%M:%S")])
-                output.flush()
-                processed.add(username)
-                print(f"[+] Saved: {status}")
-                tracking_summary(source)
-            else:
-                print("\n[+] Reached end of candidate list.")
-    print(f"[+] Results: {results_file}")
-    print("[!] These statuses are based on your manual checks, not automatic Discord lookups.")
+            print("\n[+] All configured candidate sources completed.")
+    except KeyboardInterrupt:
+        print("\n[!] Paused by user. Progress is saved.")
+    print(f"[+] Results CSV: {CSV_PATH}")
+    print(f"[+] Database: {DB_PATH}")
+    print("[+] Run the scanner again to resume. Previously checked names are skipped.")
+    DB.close()
 
 
-def inspect_csv():
-    files = sorted(OUT.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not files:
-        print("[!] No CSV files found.")
-        return
-    for index, path in enumerate(files, 1):
-        print(f"  [{index}] {path.name} ({path.stat().st_size:,} bytes)")
-    try:
-        path = files[int(ask("Select file [1]: ", "1")) - 1]
-    except (ValueError, IndexError):
-        print("[!] Invalid selection.")
-        return
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        rows = list(reader)
-    print(f"\n[+] {path.name}: {len(rows):,} rows")
-    for row in rows[:20]:
-        print("    " + str(row))
+def show_results():
+    db = setup()
+    c = counts(db)
+    total = sum(c.values())
+    print(f"\nChecked: {total:,}")
+    for key, value in c.items():
+        print(f"{key:>10}: {value:,}")
+    print(f"CSV: {CSV_PATH}")
+    db.close()
 
 
 def main():
     show_banner()
     while True:
-        print("\n  [1] Generate combinations")
-        print("  [2] Generate from dictionaries")
-        print("  [3] Start lookup / resume tracking")
-        print("  [4] Inspect CSV files")
-        print("  [5] Show output directory")
+        print("\n  [1] Start / resume Roblox availability scan")
+        print("  [2] Show scan statistics")
+        print("  [3] Show wordlist directory")
         print("  [0] Exit")
         choice = input("\n  DCC > ").strip().lower()
-        if choice == "1":
-            generate()
+        if choice in {"1", "start_lookup"}:
+            run_scan()
         elif choice == "2":
-            generate_from_dictionaries()
-        elif choice in {"3", "start_lookup"}:
-            start_lookup()
-        elif choice == "4":
-            inspect_csv()
-        elif choice == "5":
-            print(f"\n[+] Output directory: {OUT.resolve()}")
-            for item in sorted(OUT.glob("*.csv")):
-                print(f"    {item.name} ({item.stat().st_size:,} bytes)")
+            show_results()
+        elif choice == "3":
+            WORDLIST_DIR.mkdir(exist_ok=True)
+            print(f"\nAdd wordlists here: {WORDLIST_DIR.resolve()}")
+            for path in discover_wordlists():
+                print(f"  {path} ({path.stat().st_size:,} bytes)")
         elif choice in {"0", "exit", "quit"}:
             print("[+] Bye.")
             break
         else:
-            print("[!] Unknown command. Use start_lookup or a menu number.")
+            print("[!] Choose 1, 2, 3 or 0.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\n[!] Stopped by user. Saved results remain in output/.")
+        print("\n[!] Stopped. Saved progress remains available.")
