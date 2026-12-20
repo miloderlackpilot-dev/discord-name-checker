@@ -74,7 +74,7 @@ def dictionary_candidates(files):
 
 def candidate_stream(include_four=True):
     # Short mixed names first, then four-character combinations, then real words.
-    for length in (3, 4) if include_four else (3,):
+    for length in ((3, 4) if include_four else (3,)):
         for chars in product(ALPHABET, repeat=length):
             yield "".join(chars), f"{length}-CHAR"
     for path in discover_wordlists():
@@ -183,7 +183,7 @@ def run_scan():
     last_request = 0.0
     try:
         for username, phase in candidate_stream(include_four):
-            exists = DB.execute("SELECT 1 FROM checked WHERE username=?", (username,)).fetchone()
+            exists = DB.execute("SELECT 1 FROM checked WHERE username=? AND status != 'ERROR'", (username,)).fetchone()
             if exists:
                 continue
             wait = MIN_DELAY - (time.monotonic() - last_request)
