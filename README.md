@@ -1,41 +1,49 @@
-# DCC | Discord Combination Checker
+# DCC | Discord Candidate Curator
 
-A lightweight, offline candidate generator for custom short username combinations. Designed for Python 3 on iSH (iPadOS), with no third-party dependencies.
+A lightweight, offline Discord username candidate generator for Python 3 on iSH (iPadOS). No third-party dependencies.
 
 ## iSH setup
-
-Install Git and Python:
 
 ```sh
 apk update
 apk add python3 git
-```
-
-Clone and run:
-
-```sh
 git clone https://github.com/miloderlackpilot-dev/discord-name-checker.git
 cd discord-name-checker
 python3 main.py
 ```
 
+If you already cloned the repository, update it first:
+
+```sh
+cd discord-name-checker
+git pull
+python3 main.py
+```
+
 ## Features
 
-- Crimson Eye inspired ANSI/ASCII startup banner.
+- Crimson Eye inspired ASCII startup banner.
 - Custom character sets, such as `abc123`.
-- Configurable candidate length, default is 3.
-- Efficient generation using Python's `itertools.product`.
-- Progress output for large runs.
-- CSV export to the `output/` directory.
-- Standard-library only. No pip installs required.
+- Configurable candidate length from 2 to 8 characters.
+- Fast local generation using `itertools.product`.
+- Local syntax filtering for documented username character and length rules.
+- CSV export to `output/`.
+- Inspect generated candidate files from the menu.
+- Standard-library only.
 
-## Important scope
+## Output format
 
-DCC currently generates candidate strings locally. It does not determine whether a Discord username is available. The generated list is not a reservation or availability guarantee. It does not use account tokens, private endpoints, or automated mass requests to Discord.
+Each CSV row contains:
 
-## Example
+- `username`: generated candidate.
+- `syntax`: whether it passes DCC's local syntax checks.
+- `availability`: always `NOT_CHECKED`.
 
-Enter `abc` as the character set and `3` as the length. DCC generates all 27 possible combinations and saves them as a CSV file.
+## Important
+
+DCC does **not** check whether a username is currently available. Syntax-valid does not mean available, claimable, or guaranteed to be accepted. Discord does not provide a public endpoint for bulk availability checks. DCC sends no requests to Discord and does not use account tokens or private endpoints.
+
+DCC filters against the documented character set (a-z, 0-9, underscore and period), 2-32 character length, and consecutive-period restriction. Discord may apply additional policy and anti-abuse restrictions.
 
 ## Run
 
