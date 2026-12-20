@@ -7,7 +7,11 @@ if ! command -v tmux >/dev/null 2>&1; then
 fi
 
 if tmux has-session -t DCC 2>/dev/null; then
-    exec tmux attach-session -t DCC
+    if [ -f output/GLOBAL_STOP ]; then
+        tmux kill-session -t DCC
+    else
+        exec tmux attach-session -t DCC
+    fi
 fi
 
 mkdir -p output wordlists
